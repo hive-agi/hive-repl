@@ -1,0 +1,11 @@
+{:addon/id           "hive.repl"
+ :addon/kind         :addon
+ :addon/type         :native
+ :addon/init-ns      "hive-repl.addon"
+ :addon/init-fn      "addon-ctor"
+ :addon/config       {}
+ :addon/capabilities #{:tools :schema :health-reporting :nrepl-pool}
+ :addon/description  "Warm nREPLs with no editor: one JVM per worktree, one nREPL session per agent, with vitals, telemetry and a feed."
+ :addon/license      "MIT"
+ :addon/maturity     :experimental
+ :addon/trust-class  :foss}

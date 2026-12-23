@@ -1,0 +1,7 @@
+{:project-id  "hive-repl"
+ :parent      "hive"
+ :description "Vessel-agnostic nREPL multiplexer: warm JVMs pooled per worktree, one nREPL session per agent, vitals, telemetry and a feed, with no editor."
+ :language    :clojure
+ :license     "MIT"
+ :tags        ["nrepl" "repl" "multiplexer" "iaddon" "vessel-agnostic"]
+ :carto       {:source-roots ["resources" "src" "test"]}}
