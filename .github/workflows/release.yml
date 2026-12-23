@@ -54,6 +54,15 @@ jobs:
       - name: Bump patch version
         run: clojure -T:build bump :level :patch
 
+      # Deploy before the tag: a refused deploy must not leave a tag behind.
+      - name: Deploy
+        env:
+          # deps-deploy and hive-build both read CLOJARS_PASSWORD; the org
+          # secret is CLOJARS_DEPLOY_TOKEN. Map one onto the other.
+          CLOJARS_USERNAME: ${{ secrets.CLOJARS_USERNAME }}
+          CLOJARS_PASSWORD: ${{ secrets.CLOJARS_DEPLOY_TOKEN }}
+        run: clojure -T:build deploy
+
       - name: Commit and tag
         run: |
           set -euo pipefail
@@ -69,11 +78,3 @@ jobs:
           # which would publish the artifact and silently drop the tag.
           git tag -a "v$VER" -m "release $VER"
           git push --atomic --follow-tags
-
-      - name: Deploy
-        env:
-          # deps-deploy and hive-build both read CLOJARS_PASSWORD; the org
-          # secret is CLOJARS_DEPLOY_TOKEN. Map one onto the other.
-          CLOJARS_USERNAME: ${{ secrets.CLOJARS_USERNAME }}
-          CLOJARS_PASSWORD: ${{ secrets.CLOJARS_DEPLOY_TOKEN }}
-        run: clojure -T:build deploy
