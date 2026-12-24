@@ -92,6 +92,10 @@
   ((get-in (commands/get-commands "code") ["repl" :handler])
    (assoc params :command command :directory "/w" :agent_id "a")))
 
+(deftest a-caller-can-see-that-repl-takes-a-traceparent
+  (mounted {} nil)
+  (is (contains? (get-in (commands/get-commands "code") ["repl" :params]) "traceparent")))
+
 (deftest every-ended-eval-leaves-as-a-span
   (let [batches (atom [])
         a (mounted {} (export/open (config/build {:repl/export {:exporter/kind :memory :memory/atom batches}})))]

@@ -272,7 +272,7 @@
                  :params [:port :directory :name]}
    "eval"       {:run evaluate :doc "Evaluate code in session, or in your session of directory; exclusive=true runs alone (reloads, tests)"
                  :params (into [:code :ns :timeout_ms :exclusive :traceparent] target-params)}
-   "load-file"  {:run load-file* :doc "Load a file, alone in the JVM" :params (into [:file] target-params)}
+   "load-file"  {:run load-file* :doc "Load a file, alone in the JVM" :params (into [:file :traceparent] target-params)}
    "doc"        {:run doc :doc "Docstring of symbol" :params (into [:symbol :ns] target-params)}
    "info"       {:run info :doc "Metadata of symbol" :params (into [:symbol :ns] target-params)}
    "complete"   {:run complete :doc "Completions of prefix" :params (into [:prefix :ns] target-params)}
@@ -330,13 +330,6 @@
          (r/err :repl/unknown-verb {:message (str "unknown " subdomain " verb " (pr-str verb) ". Known: "
                                                   (str/join ", " (sort (keys table))))}))))))
 
-(defn contribution
-  "What the host's `code` tool is handed for `repl`."
-  [system]
-  {subdomain {:handler     (fn [params] (dispatch system subdomain verbs params))
-              :description (str "Warm nREPLs with no editor: one JVM per worktree, one session per agent. Verbs: "
-                                (str/join ", " (sort (keys verbs))) ".")}})
-
 (def schema-ext
   "Params `repl` adds to the host tool's schema."
   (let [s (fn [type doc] {:type type :description (str "[repl] " doc)})]
@@ -361,3 +354,12 @@
      "format"     (s "string" "[log] text (default) or json")
      "prefix"     (s "string" "[complete] text to complete")
      "force"      (s "boolean" "[close|stop] act although other agents are affected")}))
+
+(defn contribution
+  "What the host's `code` tool is handed for `repl`. Its :params say which
+   arguments `repl` takes, so a caller can tell that it takes a traceparent."
+  [system]
+  {subdomain {:handler     (fn [params] (dispatch system subdomain verbs params))
+              :params      schema-ext
+              :description (str "Warm nREPLs with no editor: one JVM per worktree, one session per agent. Verbs: "
+                                (str/join ", " (sort (keys verbs))) ".")}})
