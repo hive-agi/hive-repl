@@ -125,7 +125,8 @@ and the port from `code repl sessions`. The port is also in the project's
 ## Telemetry
 
 Starts, stops, sessions, leases and evals are events. They go to the
-host's event backbone and, with their duration, to its metrics. Other addons
+host's event backbone and, with their duration, to its metrics (area `repl`:
+`project metrics hotspots area=repl`). Other addons
 subscribe through the hooks `:repl/subscribe!`, `:repl/snapshot` and
 `:repl/doc`. Evaluated code is left out unless `:repl/feed-code?` is true; an
 eval event names its entry in the trace instead.

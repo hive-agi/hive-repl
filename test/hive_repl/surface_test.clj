@@ -263,6 +263,13 @@
   (doseq [verb ["repl log" "repl log open"]]
     (is (:isError (code verb)) verb)))
 
+(deftest a-timed-event-is-a-metric-of-the-repl-area
+  (is (= [[:repl :eval] 12000000 :ok] (telemetry/metric {:type :eval :ms 12 :outcome :ok})))
+  (is (= [[:repl :jvm-ready] 0 :ok] (telemetry/metric {:type :jvm-ready :ms 0})))
+  (is (= [:error :error :error]
+         (map #(peek (telemetry/metric {:type :eval :ms 1 :outcome %})) [:error :timeout :lost])))
+  (is (nil? (telemetry/metric {:type :session-opened}))))
+
 (deftest the-event-bus-is-bounded-and-isolates-listeners
   (let [seen (atom 0) bus (telemetry/bus 3 [(fn [_] (throw (ex-info "sink" {})))])]
     (telemetry/subscribe! bus :s (fn [_] (swap! seen inc)))
