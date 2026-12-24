@@ -22,6 +22,8 @@
    [:repl/trace-chars [:int {:min 1}]]
    [:repl/trace-files? :boolean]
    [:repl/trace-file-max [:int {:min 1}]]
+   [:repl/export {:optional true} [:maybe [:map [:exporter/kind :keyword]]]]
+   [:repl/export-code? :boolean]
    [:repl/events-max [:int {:min 1}]]
    [:repl/output-max [:int {:min 100}]]
    [:repl/forbidden-ports [:set :int]]
@@ -53,6 +55,9 @@
    :repl/trace-chars       4000000
    :repl/trace-files?      true
    :repl/trace-file-max    2000000
+   ;; where evals go as spans: a hive-ttracking.trace.export config, or nil
+   :repl/export            nil
+   :repl/export-code?      false
    :repl/events-max        500
    :repl/output-max        60000
    :repl/forbidden-ports   #{7910}

@@ -14,7 +14,8 @@
 
 (defn service
   "A service over its ports. PARTS :config :launcher :wire :host :ledger :bus,
-   and :transcripts when evals are also written to files."
+   :transcripts when evals are also written to files, and :exporter when they
+   are also sent out as spans."
   [{:keys [config] :as parts}]
   (merge parts {:pool     (atom pool/empty-pool)
                 :trace    (trace/from-config config)

@@ -8,6 +8,7 @@
   (:require [clojure.string :as str]
             [hive-repl.mask :as mask]
             [hive-repl.telemetry :as telemetry]
+            [hive-ttracking.trace.context :as ctx]
             [malli.core :as m]))
 
 (def Part
@@ -37,7 +38,8 @@
    [:ended-at {:optional true} :int]
    [:ms {:optional true} :int]
    [:outcome {:optional true} [:enum :ok :error :timeout :lost]]
-   [:reason {:optional true} [:maybe :string]]])
+   [:reason {:optional true} [:maybe :string]]
+   [:parent {:optional true} ctx/Context]])     ; the caller's span
 
 (def Event
   "What a subscriber gets: ENTRY as it is after the event. A :part also carries
@@ -116,12 +118,12 @@
 
 (defn begin
   "WHAT started: :id :code :at, and the :kind :agent :session :jvm :dir :ns
-   that are known."
+   :parent that are known."
   [{:keys [entry-chars] :as limits} state {:keys [code at ns session] :as what}]
   (let [[code cut] (keep-chars code entry-chars)]
     (put-entry limits state
                (merge {:kind :eval :agent nil :session nil :jvm nil :dir nil}
-                      (select-keys what [:id :kind :agent :session :jvm :dir])
+                      (select-keys what [:id :kind :agent :session :jvm :dir :parent])
                       {:seq (inc (:tick state)) :parts [] :chars 0 :cut cut :code code :started-at at
                        :ns  (or ns (get-in state [:ns-of session]) "user")})
                (count code)

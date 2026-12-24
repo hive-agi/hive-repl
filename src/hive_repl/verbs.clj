@@ -17,7 +17,8 @@
             [hive-repl.trace.file :as file]
             [hive-repl.trace.panel :as panel]
             [hive-repl.trace.view :as view]
-            [hive-spi.resolve :as resolve]))
+            [hive-spi.resolve :as resolve]
+            [hive-ttracking.trace.context :as ctx]))
 
 (def subdomain "repl")
 
@@ -53,7 +54,7 @@
 (defn request
   "The service request PARAMS describe. Keys without a value are left out."
   [{:keys [session session_name name project_dir project-dir directory dir agent_id _caller_id
-           port code ns timeout_ms exclusive force aliases jvm_opts heap jvm ttl_ms]}]
+           port code ns timeout_ms exclusive force aliases jvm_opts heap jvm ttl_ms traceparent]}]
   (into {}
         (remove (comp nil? val))
         {:session    (or (text-of session) (text-of session_name))
@@ -70,7 +71,8 @@
          :force?     (when (true-of force) true)
          :aliases    (jvms/alias-names (list-of aliases))
          :extras     (jvm-extras (list-of jvm_opts))
-         :heap       (text-of heap)}))
+         :heap       (text-of heap)
+         :parent     (ctx/parse-traceparent traceparent)}))
 
 (defn- named [req] (update req :agent #(or % "coordinator")))
 
@@ -269,7 +271,7 @@
    "attach"     {:run attach :doc "Your session on an nREPL already listening on port; that JVM is never stopped by us"
                  :params [:port :directory :name]}
    "eval"       {:run evaluate :doc "Evaluate code in session, or in your session of directory; exclusive=true runs alone (reloads, tests)"
-                 :params (into [:code :ns :timeout_ms :exclusive] target-params)}
+                 :params (into [:code :ns :timeout_ms :exclusive :traceparent] target-params)}
    "load-file"  {:run load-file* :doc "Load a file, alone in the JVM" :params (into [:file] target-params)}
    "doc"        {:run doc :doc "Docstring of symbol" :params (into [:symbol :ns] target-params)}
    "info"       {:run info :doc "Metadata of symbol" :params (into [:symbol :ns] target-params)}
@@ -349,6 +351,7 @@
      "timeout_ms" (s "integer" "[eval] interrupt after this long")
      "exclusive"  (s "boolean" "[eval] run while no other agent's eval does")
      "ttl_ms"     (s "integer" "[lease] how long the lease holds")
+     "traceparent" (s "string" "[eval|load-file] W3C trace context of the span this eval belongs to")
      "jvm"        (s "string" "[vitals|lease|release|stop|log] JVM id from `repl status`")
      "agent"      (s "string" "[log] whose evals")
      "id"         (s "string" "[log] one eval, uncut")

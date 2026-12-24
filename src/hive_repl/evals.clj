@@ -139,10 +139,11 @@
   "How the trace follows eval ID of REQ on the target: :begin! when its turn
    comes, :message! with each response, :end! with how it ended. One that never
    got its turn begins when it ends."
-  [{:keys [trace] :as svc} id {:keys [jvm session]} {:keys [code ns kind agent]}]
-  (let [begun (delay (trace/begin! trace {:id id :kind (or kind :eval) :code code :ns ns :at (rt/now svc)
-                                          :agent (or agent (:agent session)) :session (:name session)
-                                          :jvm (:id jvm) :dir (:dir jvm)}))]
+  [{:keys [trace] :as svc} id {:keys [jvm session]} {:keys [code ns kind agent parent]}]
+  (let [begun (delay (trace/begin! trace (cond-> {:id id :kind (or kind :eval) :code code :ns ns :at (rt/now svc)
+                                                  :agent (or agent (:agent session)) :session (:name session)
+                                                  :jvm (:id jvm) :dir (:dir jvm)}
+                                           parent (assoc :parent parent))))]
     {:begin!   (fn [] @begun)
      :message! (fn [msg] (run! #(trace/part! trace id %) (remote/parts msg)))
      :end!     (fn [how] @begun (trace/end! trace id (assoc how :at (rt/now svc))))}))
@@ -150,7 +151,8 @@
 (defn eval!
   "Evaluate REQ's :code. REQ also names the target (:session, :port or :dir),
    :agent, :ns, :timeout-ms, :exclusive? (alone in the JVM: reloads, test
-   runs) and the :kind the trace files it under. ok {:ok? :out :err :values
+   runs), the :kind the trace files it under and the :parent span it was run
+   for. ok {:ok? :out :err :values
    :ns :ex :session :jvm :ms}."
   [{:keys [config] :as svc} {:keys [code ns] :as req}]
   (if (str/blank? code)
