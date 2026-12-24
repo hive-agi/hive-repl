@@ -32,6 +32,12 @@
        (map str)
        (mapv #(if (str/starts-with? % "-J") % (str "-J" %)))))
 
+(defn- speaker
+  "Who a request speaks as. The bare role \"coordinator\" is shared by every
+   coordinator session, so it yields to the CALLER id."
+  [agent caller]
+  (if (and caller (contains? #{nil "coordinator"} agent)) caller agent))
+
 (defn request
   "The service request PARAMS describe. Keys without a value are left out."
   [{:keys [session session_name name project_dir project-dir directory dir agent_id _caller_id
@@ -41,7 +47,7 @@
         {:session    (or (text-of session) (text-of session_name))
          :name       (text-of name)
          :dir        (some text-of [project_dir project-dir directory dir])
-         :agent      (or (text-of agent_id) (text-of _caller_id) (text-of (host-caller)))
+         :agent      (speaker (text-of agent_id) (or (text-of _caller_id) (text-of (host-caller))))
          :port       (int-of port)
          :id         (text-of jvm)
          :code       code

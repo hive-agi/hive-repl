@@ -67,6 +67,17 @@
          (verbs/request {:session_name "s" :directory "/w" :_caller_id "me" :port "12" :exclusive "true"
                          :force false :aliases ":dev, :test" :jvm_opts ["-Da=b"]}))))
 
+(deftest coordinators-do-not-share-a-session
+  (testing "the bare role yields to the caller id"
+    (is (= "coordinator:1" (:agent (verbs/request {:agent_id "coordinator" :_caller_id "coordinator:1"}))))
+    (is (= "ling-1" (:agent (verbs/request {:agent_id "ling-1" :_caller_id "coordinator:1"}))))
+    (is (= "coordinator" (:agent (verbs/request {:agent_id "coordinator"})))))
+  (mounted (f/world))
+  (doseq [caller ["coordinator:1" "coordinator:2"]]
+    (code "repl spawn" :directory "/w" :agent_id "coordinator" :_caller_id caller))
+  (is (= #{"coordinator:1" "coordinator:2"}
+         (set (map #(get % "agent-id") (json/read-str (:text (code "repl sessions"))))))))
+
 (deftest with-no-editor-the-pool-is-the-cider-port
   (let [a (mounted (f/world)) port (registry/get-port)]
     (is (false? (:isError (cider/spawn-session port {:project_dir "/w" :agent_id "a"}))))
@@ -81,6 +92,21 @@
     (proto/shutdown! a)
     (is (not (registry/port-set?)))
     (is (empty? (commands/get-commands "code")))))
+
+(deftest the-cider-port-never-evaluates-in-another-agents-session
+  (mounted (f/world))
+  (let [port    (registry/get-port)
+        rows    #(json/read-str (text (cider/list-sessions port {})))
+        evals   #(into {} (map (juxt (fn [r] (get r "agent-id")) (fn [r] (get r "evals")))) (rows))]
+    (cider/spawn-session port {:project_dir "/w" :agent_id "a"})
+    (testing "a router that names a's session for b runs b in its own, on the same JVM"
+      (is (str/includes? (text (cider/cider-eval port {:session_name "a@w" :code "1" :agent_id "b"})) "[b@w on "))
+      (is (= {"a" 0 "b" 1} (evals)))
+      (is (= 1 (count (set (map #(get % "jvm") (rows)))))))
+    (testing "the owner, and a caller without an id, use the session they name"
+      (cider/cider-eval port {:session_name "a@w" :code "1" :agent_id "a"})
+      (cider/cider-eval port {:session_name "a@w" :code "1"})
+      (is (= {"a" 2 "b" 1} (evals))))))
 
 (deftest an-editor-that-answers-keeps-its-seat
   (let [up? (atom true) ed (editor up?) w (f/world)]
