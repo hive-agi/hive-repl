@@ -52,6 +52,10 @@
                       :threads 9 :classes 100 :cpu-ms 50 :uptime-ms (:clock @w)})}]
     (= "(boom)" code) [{:err "Boom\n"} {:ex "class Boom" :status ["eval-error"]}]
     (str/starts-with? code "block") (do (deref (get-in @w [:gates code]) 5000 nil) [{:value ":unblocked"}])
+    (str/starts-with? code "stream") (lazy-cat [{:out "one\n"}]
+                                               (do (deref (get-in @w [:gates code]) 5000 nil)
+                                                   [{:out "two\n"} {:value ":streamed" :ns "app.core"}]))
+    (= "(throw-in-wire)" code) (throw (ex-info "wire broke" {}))
     :else [{:value code :ns "user"}]))
 
 (defrecord FakeWire [w]
@@ -63,13 +67,15 @@
       (r/err :repl/unreachable {:message "nobody there"})))
   (open? [_ {:keys [port open?]}]
     (boolean (and open? @open? (get-in @w [:procs port :alive?]))))
-  (request! [_ {:keys [port]} {:keys [op code session interrupt-id]} _]
+  (request! [_ {:keys [port]} {:keys [op code session interrupt-id]} {:keys [on-message]}]
     (if-not (get-in @w [:procs port :alive?])
       (r/err :repl/connection-lost {:message "lost"})
       (case op
         "clone"     (r/ok {:done? true :responses [{:new-session (str (random-uuid)) :status ["done"]}]})
         "eval"      (do (log! w :eval session code)
-                        (r/ok {:done? true :responses (conj (run-code w port code) {:status ["done"]})}))
+                        (r/ok {:done? true
+                               :responses (reduce (fn [seen msg] (when on-message (on-message msg)) (conj seen msg))
+                                                  [] (concat (run-code w port code) [{:status ["done"]}]))}))
         "interrupt" (do (log! w :interrupt session interrupt-id) (r/ok {:done? true :responses []}))
         "close"     (do (log! w :close session) (r/ok {:done? true :responses []}))
         (r/ok {:done? true :responses [{:status ["done"]}]}))))

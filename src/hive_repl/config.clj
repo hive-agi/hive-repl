@@ -17,6 +17,11 @@
    [:repl/cider [:enum :fallback :always :never]]
    [:repl/panel? :boolean]
    [:repl/feed-code? :boolean]
+   [:repl/trace? :boolean]
+   [:repl/trace-max [:int {:min 1}]]
+   [:repl/trace-chars [:int {:min 1}]]
+   [:repl/trace-files? :boolean]
+   [:repl/trace-file-max [:int {:min 1}]]
    [:repl/events-max [:int {:min 1}]]
    [:repl/output-max [:int {:min 100}]]
    [:repl/forbidden-ports [:set :int]]
@@ -42,6 +47,12 @@
    :repl/cider             :fallback
    :repl/panel?            false
    :repl/feed-code?        false
+   :repl/trace?            true
+   :repl/trace-max         500
+   ;; characters of code and output over all traced evals
+   :repl/trace-chars       4000000
+   :repl/trace-files?      true
+   :repl/trace-file-max    2000000
    :repl/events-max        500
    :repl/output-max        60000
    :repl/forbidden-ports   #{7910}

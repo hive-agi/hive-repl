@@ -6,15 +6,18 @@
             [hive-repl.pool :as pool]
             [hive-repl.ports :as ports]
             [hive-repl.remote :as remote]
-            [hive-repl.telemetry :as telemetry]))
+            [hive-repl.telemetry :as telemetry]
+            [hive-repl.trace :as trace]))
 
 (def loopback "127.0.0.1")
 (def tooling-timeout-ms 10000)
 
 (defn service
-  "A service over its ports. PARTS :config :launcher :wire :host :ledger :bus."
-  [parts]
+  "A service over its ports. PARTS :config :launcher :wire :host :ledger :bus,
+   and :transcripts when evals are also written to files."
+  [{:keys [config] :as parts}]
   (merge parts {:pool     (atom pool/empty-pool)
+                :trace    (trace/from-config config)
                 :launches (atom {})
                 :conns    (atom {})
                 :vitals   (atom {})
