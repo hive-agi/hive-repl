@@ -20,6 +20,7 @@
    [:ms {:optional true} [:maybe :int]]
    [:outcome {:optional true} [:maybe [:enum :ok :error :timeout :lost]]]
    [:reason {:optional true} [:maybe :string]]
+   [:trace {:optional true} :string]            ; id of the eval in the trace
    [:code {:optional true} :string]])
 
 (defn bus

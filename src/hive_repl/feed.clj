@@ -107,5 +107,14 @@
          (catch Exception e
            (log/debug "repl panel not rendered in" id (ex-message e))))))
 
-(defn show! [doc] (render-all! {:op :ui/show-panel :panel/id panel-id :doc doc}))
-(defn close! [] (render-all! {:op :ui/close-panel :panel/id panel-id}))
+(defn show-panel! [id doc] (render-all! {:op :ui/show-panel :panel/id id :doc doc}))
+
+(defn close-panel! [id] (render-all! {:op :ui/close-panel :panel/id id}))
+
+(defn vessels
+  "Names of the vessels that can show a panel now."
+  []
+  (mapv #(if (keyword? %) (subs (str %) 1) (str %)) (sort-by str (keys @renderer/renderers))))
+
+(defn show! [doc] (show-panel! panel-id doc))
+(defn close! [] (close-panel! panel-id))

@@ -8,10 +8,15 @@
             [hive-repl.evals :as evals]
             [hive-repl.feed :as feed]
             [hive-repl.jvms :as jvms]
+            [hive-repl.ports :as ports]
             [hive-repl.remote :as remote]
             [hive-repl.sessions :as sessions]
             [hive-repl.supervisor :as supervisor]
             [hive-repl.telemetry :as telemetry]
+            [hive-repl.trace :as trace]
+            [hive-repl.trace.file :as file]
+            [hive-repl.trace.panel :as panel]
+            [hive-repl.trace.view :as view]
             [hive-spi.resolve :as resolve]))
 
 (def subdomain "repl")
@@ -26,6 +31,13 @@
 
 (defn- host-caller []
   (when-let [f (resolve/loaded-var 'hive-mcp.context.request/current-caller-id)] (f)))
+
+(defn- list-of
+  "V, or the list in it when a client sent its list as JSON text."
+  [v]
+  (or (when (and (string? v) (str/starts-with? (str/triml v) "["))
+        (try (json/read-str v) (catch Exception _plain-text nil)))
+      v))
 
 (defn- jvm-extras [opts]
   (->> (if (string? opts) (enumeration-seq (java.util.StringTokenizer. opts)) opts)
@@ -56,8 +68,8 @@
          :ttl-ms     (int-of ttl_ms)
          :exclusive? (when (true-of exclusive) true)
          :force?     (when (true-of force) true)
-         :aliases    (jvms/alias-names aliases)
-         :extras     (jvm-extras jvm_opts)
+         :aliases    (jvms/alias-names (list-of aliases))
+         :extras     (jvm-extras (list-of jvm_opts))
          :heap       (text-of heap)}))
 
 (defn- named [req] (update req :agent #(or % "coordinator")))
@@ -66,19 +78,21 @@
 ;; Verbs
 ;; -----------------------------------------------------------------------------
 
-(defn- spawned [{:keys [session jvm reused?]}]
+(defn- spawned [svc {:keys [session jvm reused?]}]
   (str "session " (:name session) " on " (if reused? "warm" "new") " JVM " (:id jvm)
        "\nport " (:port jvm) ", dir " (:dir jvm)
        (when (seq (:aliases jvm)) (str ", aliases " (str/join " " (:aliases jvm))))
-       "\neval with: code repl eval session=" (:name session)))
+       "\neval with: code repl eval session=" (:name session)
+       (when-let [path (file/path-of (:transcripts svc) (:name session))]
+         (str "\nwatch with: tail -F '" path "'"))))
 
 (defn spawn [{:keys [svc]} params]
-  (r/let-ok [res (sessions/spawn! svc (named (request params)))] (r/ok (spawned res))))
+  (r/let-ok [res (sessions/spawn! svc (named (request params)))] (r/ok (spawned svc res))))
 
 (defn attach [{:keys [svc]} params]
   (let [{:keys [port] :as req} (named (request params))]
     (if port
-      (r/let-ok [res (sessions/connect! svc req)] (r/ok (spawned res)))
+      (r/let-ok [res (sessions/connect! svc req)] (r/ok (spawned svc res)))
       (r/err :repl/no-port {:message "attach needs port"}))))
 
 (defn- eval-req [{:keys [svc]} req]
@@ -90,7 +104,7 @@
 
 (defn load-file* [system {:keys [file file_path path] :as params}]
   (if-let [f (some text-of [file file_path path])]
-    (eval-req system (assoc (request params) :code (remote/load-file-code f) :exclusive? true))
+    (eval-req system (assoc (request params) :code (remote/load-file-code f) :exclusive? true :kind :load-file))
     (r/err :repl/no-file {:message "load-file needs file"})))
 
 (defn- needing-symbol [{:keys [symbol sym] :as params} f]
@@ -130,7 +144,7 @@
                (evals/eval! svc (assoc (dissoc (request params) :session :agent)
                                        :dir (or (:dir (request params))
                                                 (get-in (sessions/jvm-of svc (request params)) [:ok :dir]))
-                                       :code (remote/apropos-code q)))]
+                                       :code (remote/apropos-code q) :kind :tool))]
       (if ok?
         (r/ok (or (not-empty (str/join "\n" (remote/value [{:value (last values)}]))) "(nothing matches)"))
         (r/err :repl/eval-error {:message (remote/render answer)})))
@@ -140,12 +154,13 @@
   (r/ok (feed/text (feed/pool-doc (supervisor/snapshot svc) []))))
 
 (defn session-rows
-  "One map per session: name, agent, JVM, port, directory and load."
-  [svc]
+  "One map per session: name, agent, JVM, port, directory, load and transcript."
+  [{:keys [transcripts] :as svc}]
   (vec (for [j (:jvms (supervisor/snapshot svc)) s (:sessions j)]
-         {:name (:name s) :agent-id (:agent s) :jvm (:id j) :port (:port j) :pid (:pid j) :project-dir (:dir j)
-          :status "connected" :evals (:evals s)
-          :busy (boolean (some #(= (:name s) (:session %)) (:running j)))})))
+         (cond-> {:name (:name s) :agent-id (:agent s) :jvm (:id j) :port (:port j) :pid (:pid j) :project-dir (:dir j)
+                  :status "connected" :evals (:evals s)
+                  :busy (boolean (some #(= (:name s) (:session %)) (:running j)))}
+           transcripts (assoc :transcript (file/path-of transcripts (:name s)))))))
 
 (defn list-sessions [{:keys [svc]} _]
   (r/ok (json/write-str (session-rows svc) :escape-slash false)))
@@ -199,7 +214,51 @@
   (feed/close!)
   (r/ok "repl panel closed"))
 
+(def brief-chars
+  "Characters of code and of each part `log` answers, unless asked for all."
+  2000)
+
+(defn- log-query [{:keys [host]} {:keys [id agent query failed since limit] :as params}]
+  (let [{:keys [session dir] jvm :id} (request params)]
+    (into {}
+          (remove (comp nil? val))
+          {:id      (text-of id)
+           :session session
+           :agent   (text-of agent)
+           :jvm     jvm
+           :dir     (when dir (or (ports/project-root host dir) dir))
+           :text    (text-of query)
+           :failed? (when (true-of failed) true)
+           :since   (int-of since)
+           :limit   (some-> (int-of limit) (max 1))})))
+
+(def ^:private trace-off (r/err :repl/trace-off {:message "the trace is off (:repl/trace? is false)"}))
+
+(defn log [{{store :trace :as svc} :svc} {:keys [format full] :as params}]
+  (if-not store
+    trace-off
+    (let [query (log-query svc params)
+          {:keys [cursor total entries] :as page} (trace/select store query)
+          entries (if (or (:id query) (true-of full)) entries (mapv #(trace/brief % brief-chars) entries))]
+      (r/ok (if (= "json" (some-> (text-of format) str/lower-case))
+              (json/write-str (assoc page :entries entries) :escape-slash false)
+              (str (or (not-empty (view/text entries)) "(no evals)")
+                   "\n[" (count entries) " of " total " evals; what follows: since=" cursor "]"))))))
+
+(defn log-open [{:keys [svc panels]} params]
+  (if-not (:trace svc)
+    trace-off
+    (let [id (panel/open! panels (dissoc (log-query svc params) :since)) in (feed/vessels)]
+      (r/ok (str "live panel " (pr-str id)
+                 (if (seq in) (str " in " (str/join ", " in)) "; no vessel runs yet, it shows once one does"))))))
+
+(defn log-close [{:keys [svc panels]} params]
+  (let [ids (panel/close! panels (not-empty (dissoc (log-query svc params) :since)))]
+    (r/ok (if (seq ids) (str "closed " (str/join ", " (map pr-str ids))) "no such panel is open"))))
+
 (def target-params [:session :directory :port])
+
+(def log-params [:session :agent :jvm :directory :query :failed :limit])
 
 (def verbs
   "Verb -> {:run :doc :params}."
@@ -224,7 +283,11 @@
    "stop"       {:run stop :doc "Stop a JVM we started; refused while others use it unless force" :params [:jvm :session :force]}
    "feed"       {:run feed-text :doc "The pool and its recent events as text" :params [:limit]}
    "feed open"  {:run feed-open :doc "Show the live repl panel in the running vessel" :params []}
-   "feed close" {:run feed-close :doc "Close the live panel" :params []}})
+   "feed close" {:run feed-close :doc "Close the live panel" :params []}
+   "log"        {:run log :doc "What was evaluated and what came back, running evals too; anyone's, narrowed by the params. since=<cursor> reads on, id or full=true answers uncut, format=json as data"
+                 :params (into [:id :since :full :format] log-params)}
+   "log open"   {:run log-open :doc "Show those evals live in the running vessels" :params log-params}
+   "log close"  {:run log-close :doc "Close that live panel, or all of them" :params log-params}})
 
 ;; -----------------------------------------------------------------------------
 ;; Dispatch
@@ -284,6 +347,12 @@
      "timeout_ms" (s "integer" "[eval] interrupt after this long")
      "exclusive"  (s "boolean" "[eval] run while no other agent's eval does")
      "ttl_ms"     (s "integer" "[lease] how long the lease holds")
-     "jvm"        (s "string" "[vitals|lease|release|stop] JVM id from `repl status`")
+     "jvm"        (s "string" "[vitals|lease|release|stop|log] JVM id from `repl status`")
+     "agent"      (s "string" "[log] whose evals")
+     "id"         (s "string" "[log] one eval, uncut")
+     "since"      (s "integer" "[log] only what changed after this cursor, as the last `repl log` answered it")
+     "failed"     (s "boolean" "[log] only evals that failed, timed out or were lost")
+     "full"       (s "boolean" "[log] do not cut long code and output")
+     "format"     (s "string" "[log] text (default) or json")
      "prefix"     (s "string" "[complete] text to complete")
      "force"      (s "boolean" "[close|stop] act although other agents are affected")}))

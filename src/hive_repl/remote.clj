@@ -69,6 +69,12 @@
     s
     (str (subs s 0 limit) "\n[" (- (count s) limit) " more characters cut]")))
 
+(defn parts
+  "What one response MSG says, in reading order: [{:kind :text}]."
+  [msg]
+  (into [] (keep (fn [kind] (when-let [s (get msg kind)] {:kind kind :text (str s)})))
+        [:out :err :value :ex]))
+
 (defn answer
   "One eval's RESPONSES as {:ok? :out :err :values :ns :ex}, out and err cut
    at LIMIT characters."

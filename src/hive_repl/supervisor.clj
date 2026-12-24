@@ -76,19 +76,24 @@
                                               :queued (get @(:waiting svc) id 0))})))
   nil)
 
+(defn every!
+  "Call F every MS on one daemon thread named NM until `stop-loop!`. A pass that
+   throws is logged and the next one still runs. Answers the executor."
+  [nm ms f]
+  (let [threads (reify ThreadFactory
+                  (newThread [_ r] (doto (Thread. r (str nm)) (.setDaemon true))))
+        ex      (Executors/newSingleThreadScheduledExecutor threads)
+        pass    (fn [] (try (f) (catch Throwable t (log/warn t nm "pass failed"))))]
+    (.scheduleWithFixedDelay ex ^Runnable pass (long ms) (long ms) TimeUnit/MILLISECONDS)
+    ex))
+
 (defn start-loop!
   "Tick SVC every :repl/tick-ms on one daemon thread and call AFTER with SVC
    after each pass. Answers the executor, or nil when the interval is 0."
   [{:keys [config] :as svc} after]
   (let [every (:repl/tick-ms config)]
     (when (pos? every)
-      (let [threads (reify ThreadFactory
-                      (newThread [_ r] (doto (Thread. r "hive-repl-supervisor") (.setDaemon true))))
-            ex      (Executors/newSingleThreadScheduledExecutor threads)
-            pass    (fn [] (try (tick! svc) (after svc)
-                                (catch Throwable t (log/warn t "hive-repl supervisor pass failed"))))]
-        (.scheduleWithFixedDelay ex ^Runnable pass (long every) (long every) TimeUnit/MILLISECONDS)
-        ex))))
+      (every! "hive-repl-supervisor" every #(do (tick! svc) (after svc))))))
 
 (defn stop-loop! [^ScheduledExecutorService ex]
   (when ex

@@ -1,6 +1,7 @@
 (ns hive-repl.surface-test
   "What the host and other addons see: verbs, CIDER seat, feed, lifecycle."
   (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [hive-addon.protocol :as proto]
@@ -8,8 +9,10 @@
             [hive-repl.addon :as addon]
             [hive-repl.fakes :as f]
             [hive-repl.feed :as feed]
+            [hive-repl.machine-test :refer [temp-dir]]
             [hive-repl.supervisor :as supervisor]
             [hive-repl.telemetry :as telemetry]
+            [hive-repl.trace.file :as file]
             [hive-repl.verbs :as verbs]
             [hive-spi.cider.ports :as cider]
             [hive-spi.cider.registry :as registry]
@@ -26,8 +29,8 @@
 
 (use-fixtures :each clean)
 
-(defn- mounted [w & [cfg]]
-  (let [a (addon/->ReplAddon (or cfg {}) (fn [config] (f/parts w config)) (atom {}))]
+(defn- mounted [w & [cfg extra]]
+  (let [a (addon/->ReplAddon (or cfg {}) (fn [config] (merge (f/parts w config) extra)) (atom {}))]
     (assert (:success? (proto/initialize! a {:repl/tick-ms 0})))
     a))
 
@@ -65,7 +68,11 @@
   (is (= {:session "s" :dir "/w" :agent "me" :port 12 :exclusive? true :aliases ["dev" "test"]
           :extras ["-J-Da=b"]}
          (verbs/request {:session_name "s" :directory "/w" :_caller_id "me" :port "12" :exclusive "true"
-                         :force false :aliases ":dev, :test" :jvm_opts ["-Da=b"]}))))
+                         :force false :aliases ":dev, :test" :jvm_opts ["-Da=b"]})))
+  (testing "a list that arrives as JSON text"
+    (is (= {:aliases ["dev" "test"] :extras ["-J-Da=b" "-J-Dc=d"]}
+           (verbs/request {:aliases "[\"dev\", \":test\"]" :jvm_opts "[\"-Da=b\",\"-Dc=d\"]"})))
+    (is (= ["[dev"] (:aliases (verbs/request {:aliases "[dev"}))) "broken JSON is taken as text")))
 
 (deftest coordinators-do-not-share-a-session
   (testing "the bare role yields to the caller id"
@@ -170,6 +177,91 @@
       (code "repl feed close")
       (is (= {:op :ui/close-panel :panel/id "repl"} (last @ops)))
       (finally (renderer/unregister! r)))))
+
+(deftest the-log-answers-text-and-data
+  (mounted (f/world))
+  (is (str/includes? (:text (code "repl log")) "(no evals)"))
+  (doseq [a ["a" "b"]] (code "repl spawn" :directory "/w" :agent_id a))
+  (code "repl eval" :session "a@w" :code "7")
+  (code "repl eval" :session "b@w" :code "(boom)")
+  (code "repl load-file" :session "a@w" :file "/w/x.clj")
+  (let [text (:text (code "repl log"))]
+    (is (every? #(str/includes? text %) ["a@w  on " "user=> 7\n=> 7\n;; ok, 0 ms" "Boom\n! class Boom\n;; error" "3 of 3 evals"])))
+  (is (str/includes? (:text (code "repl log" :agent "b")) "1 of 1 evals"))
+  (is (str/includes? (:text (code "repl log" :directory "/elsewhere")) "(no evals)"))
+  (let [{:strs [cursor total entries]} (json/read-str (:text (code "repl log" :format "json" :failed "true")))]
+    (is (= [1 "(boom)" "error" "err"] [total (get-in entries [0 "code"]) (get-in entries [0 "outcome"])
+                                       (get-in entries [0 "parts" 0 "kind"])]))
+    (is (str/includes? (:text (code "repl log" :since (str cursor))) "0 of 3 evals")))
+  (testing "long text is cut unless asked for"
+    (let [long-code (str/join (repeat 3000 "1")) _ (code "repl eval" :session "a@w" :code long-code)
+          id        (get-in (json/read-str (:text (code "repl log" :limit 1 :format "json"))) ["entries" 0 "id"])]
+      (is (str/includes? (:text (code "repl log" :limit 1)) (str "[1000 more characters: repl log id=" id "]")))
+      (is (every? #(str/includes? (:text %) long-code) [(code "repl log" :id id) (code "repl log" :full true)])))))
+
+(deftest the-log-is-live-in-every-vessel
+  (let [ops   (atom [])
+        all   "repl-log"
+        one   "repl-log session=a@w"
+        shown {all (promise) one (promise)}
+        r (reify vessel/IRenderer
+            (renderer-id [_] :test/renderer)
+            (render! [_ xs]
+              (swap! ops into xs)
+              (doseq [{:panel/keys [id] :keys [doc]} xs
+                      :when (str/includes? (pr-str doc) "=> :seen")]
+                (deliver (shown id) doc))))]
+    (mounted (f/world))
+    (code "repl spawn" :directory "/w" :agent_id "a")
+    (is (str/includes? (:text (code "repl log open")) "no vessel runs yet"))
+    (renderer/register! r)
+    (try
+      (is (str/includes? (:text (code "repl log open" :session "a@w")) (str (pr-str one) " in test/renderer")))
+      (code "repl eval" :session "a@w" :code ":seen")
+      (doseq [id [all one]]
+        (is (m/validate doc-schema/Doc (deref (shown id) 5000 nil)) id))
+      (is (= (str "closed " (pr-str one)) (:text (code "repl log close" :session "a@w"))))
+      (is (= [{:op :ui/close-panel :panel/id one}] (filter #(= :ui/close-panel (:op %)) @ops)))
+      (is (= (str "closed " (pr-str all)) (:text (code "repl log close"))))
+      (is (= "no such panel is open" (:text (code "repl log close"))))
+      (finally (renderer/unregister! r)))))
+
+(deftest transcripts-live-as-long-as-their-sessions
+  (let [files (file/files (str (temp-dir) "/trace") 100000)
+        path  (io/file (file/path-of files "a@w"))
+        stale (io/file (file/path-of files "crashed@w"))]
+    (io/make-parents stale)
+    (spit stale "left by a crash")
+    (let [a (mounted (f/world) {} {:transcripts files})]
+      (is (not (.exists stale)))
+      (is (str/includes? (:text (code "repl spawn" :directory "/w" :agent_id "a")) (str "tail -F '" path "'")))
+      (is (= (str path) (get-in (json/read-str (:text (code "repl sessions"))) [0 "transcript"])))
+      (code "repl eval" :session "a@w" :code ":first")
+      (is (str/includes? (slurp path) "user=> :first\n=> :first\n"))
+      (code "repl close" :session "a@w" :agent_id "a")
+      (is (not (.exists path)))
+      (is (str/includes? (:text (code "repl log")) ":first") "the trace itself outlives the session")
+      (code "repl eval" :directory "/w" :agent_id "a" :code ":second")
+      (is (.exists path))
+      (proto/shutdown! a)
+      (is (not (.exists path))))))
+
+(deftest other-addons-read-and-follow-the-trace
+  (let [a (mounted (f/world)) hooks (proto/hooks a) seen (atom [])]
+    ((:repl/trace-subscribe! hooks) :t #(swap! seen conj (:event %)))
+    (code "repl eval" :directory "/w" :agent_id "a" :code ":x")
+    ((:repl/trace-unsubscribe! hooks) :t)
+    (code "repl eval" :directory "/w" :agent_id "a" :code ":y")
+    (is (= [:started :part :ended] @seen))
+    (is (= [":x" ":y"] (map :code (:entries ((:repl/trace hooks) {:agent "a"})))))
+    (is (m/validate doc-schema/Doc ((:repl/trace-doc hooks) {:agent "a"})))
+    (is (str/includes? (feed/text (feed/agent-lens hooks {:agent/id "a"})) "user=> :y"))))
+
+(deftest without-a-trace-the-log-says-so
+  (mounted (f/world) {:repl/trace? false})
+  (code "repl eval" :directory "/w" :agent_id "a" :code "1")
+  (doseq [verb ["repl log" "repl log open"]]
+    (is (:isError (code verb)) verb)))
 
 (deftest the-event-bus-is-bounded-and-isolates-listeners
   (let [seen (atom 0) bus (telemetry/bus 3 [(fn [_] (throw (ex-info "sink" {})))])]

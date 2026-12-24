@@ -34,11 +34,13 @@
     (finally (fail-pending! conn))))
 
 (defn- collect!
-  "Responses from Q until done, closed or DEADLINE."
-  [^LinkedBlockingQueue q acc deadline]
+  "Responses from Q until done, closed or DEADLINE, each shown to ON-MESSAGE."
+  [^LinkedBlockingQueue q acc deadline on-message]
   (loop [acc acc]
     (let [left (- deadline (System/currentTimeMillis))
           msg  (when (pos? left) (.poll q left TimeUnit/MILLISECONDS))]
+      (when (and on-message (map? msg))
+        (try (on-message msg) (catch Exception _listener-failed nil)))
       (cond
         (nil? msg)           {:responses acc :done? false}
         (= ::closed msg)     {:responses acc :done? false :closed? true}
@@ -66,7 +68,7 @@
         (r/err :repl/unreachable {:message (str "no nREPL answers on " host ":" port
                                                 " (" (ex-message e) ")")}))))
   (open? [_ conn] (boolean (and conn (not @(:closed? conn)))))
-  (request! [_ conn msg {:keys [timeout-ms interrupt?]}]
+  (request! [_ conn msg {:keys [timeout-ms interrupt? on-message]}]
     (let [{:keys [transport pending closed?]} conn
           id (or (:id msg) (str (random-uuid)))
           q  (LinkedBlockingQueue.)]
@@ -76,12 +78,13 @@
           (lost conn nil)
           (do
             (transport/send transport (assoc msg :id id))
-            (let [first-try (collect! q [] (+ (System/currentTimeMillis) timeout-ms))
+            (let [first-try (collect! q [] (+ (System/currentTimeMillis) timeout-ms) on-message)
                   answer    (if (and interrupt? (not (:done? first-try)) (not (:closed? first-try)))
                               (do (transport/send transport {:op "interrupt" :session (:session msg)
                                                              :interrupt-id id :id (str (random-uuid))})
                                   (assoc (collect! q (:responses first-try)
-                                                   (+ (System/currentTimeMillis) interrupt-grace-ms))
+                                                   (+ (System/currentTimeMillis) interrupt-grace-ms)
+                                                   on-message)
                                          :timed-out? true))
                               first-try)]
               (if (:closed? answer) (lost conn "the process ended or closed it") (r/ok answer)))))

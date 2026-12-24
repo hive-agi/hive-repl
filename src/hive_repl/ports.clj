@@ -21,7 +21,8 @@
   (open? [this conn])
   (request! [this conn msg opts]
     "Send MSG and collect its responses. OPTS :timeout-ms, :interrupt? (on
-     timeout interrupt the eval). ok {:responses [..] :done? bool}.")
+     timeout interrupt the eval), :on-message (called with each response as it
+     arrives). ok {:responses [..] :done? bool}.")
   (close! [this conn]))
 
 (defprotocol IHost

@@ -7,7 +7,8 @@
             [hive-repl.ports :as ports]
             [hive-repl.remote :as remote]
             [hive-repl.runtime :as rt]
-            [hive-repl.sessions :as sessions]))
+            [hive-repl.sessions :as sessions]
+            [hive-repl.trace :as trace]))
 
 (def turn-poll-ms 25)
 
@@ -103,11 +104,14 @@
                                          (if (pos? n) (assoc m id n) (dissoc m id))))))))
 
 (defn- run-op!
-  "Send MSG in the target's session as a counted eval. ok {:responses ..}."
-  [{:keys [wire config pool] :as svc} {:keys [jvm session]} msg {:keys [timeout-ms exclusive? agent]}]
+  "Send MSG in the target's session as a counted eval. ON-TURN is called when
+   nothing is in its way any more, ON-MESSAGE with each response. ok
+   {:responses ..}."
+  [{:keys [wire config pool] :as svc} {:keys [jvm session]} msg
+   {:keys [timeout-ms exclusive? agent eval-id on-turn on-message]}]
   (let [id       (:id jvm)
         agent    (or agent (:agent session))
-        eval-id  (str (random-uuid))
+        eval-id  (or eval-id (str (random-uuid)))
         deadline (+ (rt/now svc) (or timeout-ms (:repl/eval-timeout-ms config)))
         entry    {:id eval-id :agent agent :session (:name session)
                   :wire-id (:wire-id session) :started-at (rt/now svc)}]
@@ -118,8 +122,10 @@
       (try
         (r/let-ok [_ (queued svc id #(await-turn! svc id entry deadline))]
           (try
+            (when on-turn (on-turn))
             (ports/request! wire (:conn link) (assoc msg :id eval-id :session (:wire-id session))
-                            {:timeout-ms (max 1 (- deadline (rt/now svc))) :interrupt? true})
+                            {:timeout-ms (max 1 (- deadline (rt/now svc))) :interrupt? true
+                             :on-message on-message})
             (finally (swap! pool pool/end-eval id eval-id (rt/now svc)))))
         (finally (when fresh? (rt/decide! svc #(pool/release-lease % id agent))))))))
 
@@ -129,26 +135,48 @@
                         (when-let [out (not-empty (str/trim (:out answer)))]
                           (str "\noutput so far:\n" out)))}))
 
+(defn- tracer
+  "How the trace follows eval ID of REQ on the target: :begin! when its turn
+   comes, :message! with each response, :end! with how it ended. One that never
+   got its turn begins when it ends."
+  [{:keys [trace] :as svc} id {:keys [jvm session]} {:keys [code ns kind agent]}]
+  (let [begun (delay (trace/begin! trace {:id id :kind (or kind :eval) :code code :ns ns :at (rt/now svc)
+                                          :agent (or agent (:agent session)) :session (:name session)
+                                          :jvm (:id jvm) :dir (:dir jvm)}))]
+    {:begin!   (fn [] @begun)
+     :message! (fn [msg] (run! #(trace/part! trace id %) (remote/parts msg)))
+     :end!     (fn [how] @begun (trace/end! trace id (assoc how :at (rt/now svc))))}))
+
 (defn eval!
   "Evaluate REQ's :code. REQ also names the target (:session, :port or :dir),
-   :agent, :ns, :timeout-ms and :exclusive? (alone in the JVM: reloads, test
-   runs). ok {:ok? :out :err :values :ns :ex :session :jvm :ms}."
+   :agent, :ns, :timeout-ms, :exclusive? (alone in the JVM: reloads, test
+   runs) and the :kind the trace files it under. ok {:ok? :out :err :values
+   :ns :ex :session :jvm :ms}."
   [{:keys [config] :as svc} {:keys [code ns] :as req}]
   (if (str/blank? code)
     (r/err :repl/no-code {:message "eval needs code"})
     (r/let-ok [{:keys [jvm session temporary?] :as target} (target! svc req)]
       (let [started (rt/now svc)
-            res     (run-op! svc target (cond-> {:op "eval" :code code} ns (assoc :ns ns)) req)
+            id      (str (random-uuid))
+            {:keys [begin! message! end!]} (tracer svc id target req)
+            res     (try (run-op! svc target (cond-> {:op "eval" :code code} ns (assoc :ns ns))
+                                  (assoc req :eval-id id :on-turn begin! :on-message message!))
+                         (catch Throwable t
+                           (end! {:outcome :lost :reason (str t)})
+                           (throw t)))
             ms      (- (rt/now svc) started)
             failed? (r/err? res)
             {:keys [responses timed-out?]} (:ok res)
-            answer  (when-not failed? (remote/answer responses (:repl/output-max config)))]
+            answer  (when-not failed? (remote/answer responses (:repl/output-max config)))
+            outcome (cond failed? :lost timed-out? :timeout (:ok? answer) :ok :else :error)]
+        (end! {:outcome outcome :ns (:ns answer) :reason (if failed? (:message res) (:ex answer))})
         (when temporary? (sessions/close-wire-session! svc session))
         (rt/emit! svc :eval
                   (cond-> {:jvm (:id jvm) :dir (:dir jvm) :session (:name session) :ms ms
                            :agent   (or (:agent req) (:agent session))
-                           :outcome (cond failed? :lost timed-out? :timeout (:ok? answer) :ok :else :error)
+                           :outcome outcome
                            :reason  (if failed? (name (:error res)) (:ex answer))}
+                    (:trace svc)              (assoc :trace id)
                     (:repl/feed-code? config) (assoc :code code)))
         (when failed? (jvms/note-death! svc (:id jvm)))
         (cond
