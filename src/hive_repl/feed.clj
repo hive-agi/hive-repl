@@ -112,7 +112,8 @@
 (defn close-panel! [id] (render-all! {:op :ui/close-panel :panel/id id}))
 
 (defn vessels
-  "Names of the vessels that can show a panel now."
+  "Names of the vessels that registered a renderer. Whether an editor runs
+   behind one is not known here."
   []
   (mapv #(if (keyword? %) (subs (str %) 1) (str %)) (sort-by str (keys @renderer/renderers))))
 

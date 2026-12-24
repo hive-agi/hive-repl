@@ -213,10 +213,10 @@
                 (deliver (shown id) doc))))]
     (mounted (f/world))
     (code "repl spawn" :directory "/w" :agent_id "a")
-    (is (str/includes? (:text (code "repl log open")) "no vessel runs yet"))
+    (is (str/includes? (:text (code "repl log open")) "no vessel has registered"))
     (renderer/register! r)
     (try
-      (is (str/includes? (:text (code "repl log open" :session "a@w")) (str (pr-str one) " in test/renderer")))
+      (is (str/includes? (:text (code "repl log open" :session "a@w")) (str (pr-str one) " is sent to test/renderer")))
       (code "repl eval" :session "a@w" :code ":seen")
       (doseq [id [all one]]
         (is (m/validate doc-schema/Doc (deref (shown id) 5000 nil)) id))

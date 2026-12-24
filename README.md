@@ -75,7 +75,8 @@ The trace is plain data and every view of it is a projection:
   follow another one. Long text is cut; `id=<eval>` or `full=true` is not.
 - **In an editor.** `code repl log open` keeps a panel up to date in every
   vessel that registered a `hive-vessel` renderer, such as Emacs or Vim. It takes
-  the same filters, one panel each.
+  the same filters, one panel each. In Emacs the buffer is `*hive:repl-log*`. An
+  editor started later shows the panel at the next eval.
 - **For an addon.** The hooks `:repl/trace` (a query to entries),
   `:repl/trace-doc` (a query to a `hive-vessel` document) and
   `:repl/trace-subscribe!` (each event as it happens). A new kind of view, for
@@ -86,7 +87,8 @@ Know its limits:
 
 - Every agent on this host can read every trace.
 - Strings that look like tokens, private keys or named secrets are replaced by
-  `<redacted>`. That is a help, not a guarantee.
+  `<redacted>`. That is a help, not a guarantee: `println` of a map prints its
+  strings without quotes, and those are not recognized.
 - The trace is kept in memory and forgets the oldest evals first. A transcript
   can be read by its owner only and is deleted with its session.
 - An editor connected straight to the JVM's port does not go through the pool,

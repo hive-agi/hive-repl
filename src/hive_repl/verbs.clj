@@ -248,9 +248,11 @@
 (defn log-open [{:keys [svc panels]} params]
   (if-not (:trace svc)
     trace-off
-    (let [id (panel/open! panels (dissoc (log-query svc params) :since)) in (feed/vessels)]
+    (let [id (panel/open! panels (dissoc (log-query svc params) :since)) to (feed/vessels)]
       (r/ok (str "live panel " (pr-str id)
-                 (if (seq in) (str " in " (str/join ", " in)) "; no vessel runs yet, it shows once one does"))))))
+                 (if (seq to)
+                   (str " is sent to " (str/join ", " to) "; an editor started later shows it at the next eval")
+                   " is on, but no vessel has registered a renderer yet"))))))
 
 (defn log-close [{:keys [svc panels]} params]
   (let [ids (panel/close! panels (not-empty (dissoc (log-query svc params) :since)))]
