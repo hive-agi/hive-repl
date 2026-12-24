@@ -6,11 +6,7 @@
   io.github.hive-agi/hive-dsl    {:mvn/version "0.8.4"}
   io.github.hive-agi/hive-spi    {:mvn/version "1.6.2"}
   io.github.hive-agi/hive-vessel {:mvn/version "0.2.6"}
-  ;; Not released yet. Swap for {:mvn/version "0.1.1"} before this merges.
-  io.github.hive-agi/hive-ttracking-trace
-  {:git/url "https://github.com/hive-agi/hive-ttracking.git"
-   :git/sha "df3c78171aa2ae22f4325b9d217e2b4ebe7265d8"
-   :deps/root "trace"}
+  io.github.hive-agi/hive-ttracking-trace {:mvn/version "0.1.1"}
   metosin/malli                  {:mvn/version "0.20.3"}
   nrepl/nrepl                    {:mvn/version "1.8.0"}
   org.clojure/data.json          {:mvn/version "2.5.2"}
