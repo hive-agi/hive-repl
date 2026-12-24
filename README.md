@@ -94,6 +94,30 @@ Know its limits:
 - An editor connected straight to the JVM's port does not go through the pool,
   so what is evaluated there is not traced.
 
+### Evals as spans
+
+`:repl/export` sends every ended eval to a telemetry backend as an
+OpenTelemetry span, through
+[hive-ttracking-trace](https://github.com/hive-agi/hive-ttracking). It is off by
+default.
+
+```clojure
+{:repl/export {:exporter/kind :otlp-http
+               :otlp/endpoint "http://localhost:4318/v1/traces"}}   ; Tempo, Jaeger, a collector
+```
+
+- A span says who ran the eval, in which session, JVM, directory and namespace,
+  how long it took and how it ended. A failed eval names the class of its
+  exception. Code and output are sent only with `:repl/export-code? true`,
+  masked like the trace and cut to 2000 characters each.
+- The trace id is the eval's id without its dashes, so a trace in Tempo leads to
+  `repl log id=` and back.
+- `repl eval traceparent=<W3C header>` makes the eval a child of the caller's
+  span instead. A caller that does not sample its trace gets no span.
+- Spans wait in a bounded queue. A slow or dead backend drops spans and never
+  holds an eval. The addon's health counts what was sent, dropped and refused.
+- `:file` and `:memory` exporters exist too.
+
 ## CIDER
 
 The pool also implements `hive-spi.cider.ports/ICiderPort`, so code written
@@ -157,6 +181,8 @@ Set under `:addon/config`.
 | `:repl/trace-chars` | `4000000` | Characters kept over all evals. |
 | `:repl/trace-files?` | `true` | Write a transcript per session. |
 | `:repl/trace-file-max` | `2000000` | Bytes after which a transcript starts anew. |
+| `:repl/export` | `nil` | Where evals go as spans, see above. Needs `:repl/trace?`. |
+| `:repl/export-code?` | `false` | Put code and output in those spans. |
 | `:repl/output-max` | `60000` | Characters of output kept per eval, in the answer and in the trace. |
 | `:repl/middleware` | `[]` | nREPL middleware, e.g. `["cider.nrepl/cider-middleware"]`. |
 | `:repl/extra-deps` | `{}` | Dependencies added to every pooled JVM. |

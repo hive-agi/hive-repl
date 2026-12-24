@@ -14,6 +14,7 @@
             [hive-repl.supervisor :as supervisor]
             [hive-repl.telemetry :as telemetry]
             [hive-repl.trace :as trace]
+            [hive-repl.trace.export :as export]
             [hive-repl.trace.file :as file]
             [hive-repl.trace.panel :as panel]
             [hive-repl.trace.view :as view]
@@ -43,6 +44,7 @@
      :host        (host/machine)
      :ledger      ledger
      :transcripts (transcripts config (:dir ledger))
+     :exporter    (export/open config)
      :bus         (telemetry/bus (:repl/events-max config) telemetry/host-sinks)}))
 
 (defn- pool-doc [svc]
@@ -67,10 +69,13 @@
     (file/retain! transcripts names)))
 
 (defn- follow!
-  "Keep transcripts and PANELS in step with the evals and sessions of SVC."
-  [{:keys [trace transcripts bus] :as svc} panels]
+  "Keep transcripts, PANELS and exported spans in step with the evals and
+   sessions of SVC."
+  [{:keys [trace transcripts exporter bus config] :as svc} panels]
   (trace/subscribe! trace ::transcripts #(file/write! transcripts %))
   (trace/subscribe! trace ::panels (fn [_] (panel/touch! panels)))
+  (when exporter
+    (trace/subscribe! trace ::spans (export/follow exporter {:text? (:repl/export-code? config)})))
   (telemetry/subscribe! bus ::tidy
                         #(when (contains? #{:session-closed :jvm-stopped :jvm-died} (:type %)) (tidy! svc)))
   (tidy! svc))
@@ -108,13 +113,16 @@
   (panel/close! panels nil)
   (file/retain! (:transcripts svc) (constantly nil))
   (supervisor/shutdown! svc)
+  (export/close! (:exporter svc))
   nil)
 
 (defn- health-of [{:keys [svc]}]
   (let [{:keys [jvms]} (supervisor/snapshot svc)]
     {:status  :ok
-     :details {:jvms     (mapv #(select-keys % [:id :dir :port :status :owned?]) jvms)
-               :sessions (count (mapcat :sessions jvms))}}))
+     :details (let [export (export/status (:exporter svc))]
+                (cond-> {:jvms     (mapv #(select-keys % [:id :dir :port :status :owned?]) jvms)
+                         :sessions (count (mapcat :sessions jvms))}
+                  export (assoc :export export)))}))
 
 (defrecord ReplAddon [seed make-parts state]
   proto/IAddon

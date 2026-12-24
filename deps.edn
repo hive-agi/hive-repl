@@ -6,6 +6,7 @@
   io.github.hive-agi/hive-dsl    {:mvn/version "0.8.4"}
   io.github.hive-agi/hive-spi    {:mvn/version "1.6.2"}
   io.github.hive-agi/hive-vessel {:mvn/version "0.2.6"}
+  io.github.hive-agi/hive-ttracking-trace {:mvn/version "0.1.1"}
   metosin/malli                  {:mvn/version "0.20.3"}
   nrepl/nrepl                    {:mvn/version "1.8.0"}
   org.clojure/data.json          {:mvn/version "2.5.2"}
