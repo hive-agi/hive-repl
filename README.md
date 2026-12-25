@@ -1,5 +1,7 @@
 # hive-repl
 
+![hive-repl: a honeycomb ribbon folded into an infinity sign, with ( ) in the left loop and user=> in the right one](art/splash-lattice.png)
+
 Warm Clojure REPLs for agents, with no editor. One JVM per worktree is kept
 warm and shared; every agent gets its own nREPL session on it. A hive IAddon.
 
