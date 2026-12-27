@@ -20,6 +20,7 @@
    [:ms {:optional true} [:maybe :int]]
    [:outcome {:optional true} [:maybe [:enum :ok :error :timeout :lost]]]
    [:reason {:optional true} [:maybe :string]]
+   [:trace {:optional true} :string]            ; id of the eval in the trace
    [:code {:optional true} :string]])
 
 (defn bus
@@ -49,14 +50,22 @@
 (defn subscribe! [bus key f] (swap! (:subscribers bus) assoc key f) key)
 (defn unsubscribe! [bus key] (swap! (:subscribers bus) dissoc key) nil)
 
-(defn metrics-sink
-  "Sends each timed event to the host's metrics sink (Prometheus and the
-   `metrics` verbs read it) under :repl/<type>."
+(defn metric
+  "A timed EVENT as what hive-ttracking.metrics/record! takes: its key
+   [:repl <type>], nanoseconds and :ok or :error. Nil for one without a
+   duration. The key is a vector because readers select an area by its first
+   element."
   [{:keys [type ms outcome]}]
   (when ms
+    [[:repl type] (* 1000000 (long ms)) (if (contains? #{nil :ok} outcome) :ok :error)]))
+
+(defn metrics-sink
+  "Sends each timed event to the host's metrics sink (Prometheus and the
+   `metrics` verbs read it)."
+  [event]
+  (when-let [args (metric event)]
     (when-let [record! (resolve/loaded-var 'hive-ttracking.metrics/record!)]
-      (record! (keyword "repl" (name type)) (* 1000000 (long ms))
-               (if (contains? #{nil :ok} outcome) :ok :error)))))
+      (apply record! args))))
 
 (defn backbone-sink
   "Publishes each event on the host's event backbone; silent with no host."

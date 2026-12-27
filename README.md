@@ -1,5 +1,7 @@
 # hive-repl
 
+![hive-repl: a honeycomb ribbon folded into an infinity sign, with ( ) in the left loop and user=> in the right one](art/splash-lattice.png)
+
 Warm Clojure REPLs for agents, with no editor. One JVM per worktree is kept
 warm and shared; every agent gets its own nREPL session on it. A hive IAddon.
 
@@ -44,9 +46,79 @@ The addon contributes the `repl` subdomain to the host's `code` tool.
 | `code repl interrupt`, `lease`, `release` | Take turns. |
 | `code repl status`, `sessions`, `vitals`, `feed` | See the pool. |
 | `code repl feed open`, `feed close` | A live `repl` panel in whichever vessel runs. |
+| `code repl log` | What was evaluated and what came back. |
+| `code repl log open`, `log close` | The same, live, in whichever vessel runs. |
 | `code repl close`, `stop` | Close your session, or stop a JVM. |
 
 An unknown session name is an error. No other session is used in its place.
+
+## See what was evaluated
+
+Every eval that goes through the pool is traced: who ran it, in which session
+and namespace, the code, the output, the values, how long it took and how it
+ended. Output is there as it arrives, before the eval ends.
+
+```
+;; 14:02:11  ling-1@proj  on proj-ac86a89b
+user=> (do (println "warming") (reduce + (range 10)))
+warming
+=> 45
+;; ok, 12 ms
+```
+
+The trace is plain data and every view of it is a projection:
+
+- **In a terminal.** `repl spawn` answers a `tail -F` command. Each session has
+  a transcript file that grows while its evals run.
+- **For an agent.** `code repl log` answers the newest evals of everyone. Narrow
+  it with `session`, `agent`, `jvm`, `directory`, `query` (text in the code or
+  the output) or `failed=true`. `format=json` answers data. Each answer names a
+  cursor; `since=<cursor>` answers only what changed after it, so an agent can
+  follow another one. Long text is cut; `id=<eval>` or `full=true` is not.
+- **In an editor.** `code repl log open` keeps a panel up to date in every
+  vessel that registered a `hive-vessel` renderer, such as Emacs or Vim. It takes
+  the same filters, one panel each. In Emacs the buffer is `*hive:repl-log*`. An
+  editor started later shows the panel at the next eval.
+- **For an addon.** The hooks `:repl/trace` (a query to entries),
+  `:repl/trace-doc` (a query to a `hive-vessel` document) and
+  `:repl/trace-subscribe!` (each event as it happens). A new kind of view, for
+  example a browser page, needs only one of these. `hive-repl.trace` has the
+  schemas.
+
+Know its limits:
+
+- Every agent on this host can read every trace.
+- Strings that look like tokens, private keys or named secrets are replaced by
+  `<redacted>`. That is a help, not a guarantee: `println` of a map prints its
+  strings without quotes, and those are not recognized.
+- The trace is kept in memory and forgets the oldest evals first. A transcript
+  can be read by its owner only and is deleted with its session.
+- An editor connected straight to the JVM's port does not go through the pool,
+  so what is evaluated there is not traced.
+
+### Evals as spans
+
+`:repl/export` sends every ended eval to a telemetry backend as an
+OpenTelemetry span, through
+[hive-ttracking-trace](https://github.com/hive-agi/hive-ttracking). It is off by
+default.
+
+```clojure
+{:repl/export {:exporter/kind :otlp-http
+               :otlp/endpoint "http://localhost:4318/v1/traces"}}   ; Tempo, Jaeger, a collector
+```
+
+- A span says who ran the eval, in which session, JVM, directory and namespace,
+  how long it took and how it ended. A failed eval names the class of its
+  exception. Code and output are sent only with `:repl/export-code? true`,
+  masked like the trace and cut to 2000 characters each.
+- The trace id is the eval's id without its dashes, so a trace in Tempo leads to
+  `repl log id=` and back.
+- `repl eval traceparent=<W3C header>` makes the eval a child of the caller's
+  span instead. A caller that does not sample its trace gets no span.
+- Spans wait in a bounded queue. A slow or dead backend drops spans and never
+  holds an eval. The addon's health counts what was sent, dropped and refused.
+- `:file` and `:memory` exporters exist too.
 
 ## CIDER
 
@@ -79,9 +151,11 @@ and the port from `code repl sessions`. The port is also in the project's
 ## Telemetry
 
 Starts, stops, sessions, leases and evals are events. They go to the
-host's event backbone and, with their duration, to its metrics. Other addons
+host's event backbone and, with their duration, to its metrics (area `repl`:
+`project metrics hotspots area=repl`). Other addons
 subscribe through the hooks `:repl/subscribe!`, `:repl/snapshot` and
-`:repl/doc`. Evaluated code is left out unless `:repl/feed-code?` is true.
+`:repl/doc`. Evaluated code is left out unless `:repl/feed-code?` is true; an
+eval event names its entry in the trace instead.
 
 [hive-repl-olympus](https://github.com/hive-agi/hive-repl-olympus) shows the
 focused agent's sessions and evals in Olympus.
@@ -104,6 +178,14 @@ Set under `:addon/config`.
 | `:repl/cider` | `:fallback` | See above. |
 | `:repl/panel?` | `false` | Open the live panel at start. |
 | `:repl/feed-code?` | `false` | Put evaluated code in events. |
+| `:repl/trace?` | `true` | Trace evals. |
+| `:repl/trace-max` | `500` | Evals kept. |
+| `:repl/trace-chars` | `4000000` | Characters kept over all evals. |
+| `:repl/trace-files?` | `true` | Write a transcript per session. |
+| `:repl/trace-file-max` | `2000000` | Bytes after which a transcript starts anew. |
+| `:repl/export` | `nil` | Where evals go as spans, see above. Needs `:repl/trace?`. |
+| `:repl/export-code?` | `false` | Put code and output in those spans. |
+| `:repl/output-max` | `60000` | Characters of output kept per eval, in the answer and in the trace. |
 | `:repl/middleware` | `[]` | nREPL middleware, e.g. `["cider.nrepl/cider-middleware"]`. |
 | `:repl/extra-deps` | `{}` | Dependencies added to every pooled JVM. |
 

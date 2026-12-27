@@ -48,9 +48,21 @@
                        :isError)]
      :isError true}))
 
+(defn- in-own-session
+  "PARAMS for an eval by its caller. A caller that names a session of another
+   agent keeps that JVM and gets its own session there."
+  [{:keys [svc]} params]
+  (let [{:keys [session agent]} (verbs/request params)
+        p @(:pool svc)
+        s (when session (pool/session p session))]
+    (if (and s agent (not= agent (:agent s)))
+      (-> (dissoc params :session :session_name)
+          (assoc :port (:port (pool/jvm p (:jvm s)))))
+      params)))
+
 (defrecord PoolPort [system]
   cider/ICiderPort
-  (cider-eval [_ params] (run system "eval" params))
+  (cider-eval [_ params] (run system "eval" (in-own-session system params)))
   (cider-doc [_ params] (run system "doc" params))
   (cider-info [_ params] (run system "info" params))
   (cider-complete [_ params] (run system "complete" params))

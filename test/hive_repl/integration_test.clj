@@ -4,6 +4,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [hive-addon.protocol :as proto]
             [hive-dsl.result :as r]
             [hive-repl.addon :as addon]
             [hive-repl.config :as config]
@@ -14,7 +15,9 @@
             [hive-repl.runtime :as rt]
             [hive-repl.sessions :as sessions]
             [hive-repl.supervisor :as supervisor]
-            [hive-repl.telemetry :as telemetry]))
+            [hive-repl.telemetry :as telemetry]
+            [hive-repl.trace :as trace]
+            [hive-repl.trace.file :as file]))
 
 (defn- alive? [pid]
   (boolean (some-> (java.lang.ProcessHandle/of pid) (.orElse nil) .isAlive)))
@@ -72,6 +75,43 @@
         (is (not (alive? pid)))
         (is (not (.exists (io/file dir ".nrepl-port")))))
       (finally (supervisor/shutdown! svc)))))
+
+(deftest ^:integration a-running-eval-is-seen-in-the-trace-and-the-file
+  (let [state (temp-dir) dir (project)
+        a     (addon/->ReplAddon {:repl/heap "256m" :repl/state-dir state :repl/min-free-mb 512 :repl/cider :never}
+                                 #(assoc (addon/machine-parts %) :bus (telemetry/bus 100 [])) (atom {}))]
+    (is (:success? (proto/initialize! a {})))
+    (try
+      (let [svc    (:svc @(:state a))
+            nm     (get-in (sessions/spawn! svc {:dir dir :agent "a"}) [:ok :session :name])
+            path   (io/file (file/path-of (:transcripts svc) nm))
+            latest #(peek (:entries (trace/select (:trace svc) {:session nm})))
+            out    #(str/join (map :text (filter (comp #{:out} :kind) (:parts %))))
+            heard  (promise)
+            _      (trace/subscribe! (:trace svc) ::out #(when (= "first\n" (out (:entry %))) (deliver heard true)))
+            slow   (future (evals/eval! svc {:session nm :code "(println \"first\") @(promise)"}))]
+        (is (deref heard 20000 nil))
+        (testing "output is there while the eval runs"
+          (is (= ["first\n" nil] [(out (latest)) (:outcome (latest))]))
+          (is (not (realized? slow)))
+          (is (str/ends-with? (slurp path) "\nfirst\n")))
+        (testing "an interrupt ends it"
+          (evals/interrupt! svc {:session nm})
+          (deref slow 10000 nil)
+          (is (= :error (:outcome (latest)))))
+        (testing "stderr, values, the namespace moved to, and an exception"
+          (evals/eval! svc {:session nm :code "(require 'app.core) (in-ns 'app.core) (binding [*out* *err*] (println \"loud\")) :v"})
+          (is (= #{:err :value} (set (map :kind (:parts (latest))))))
+          (evals/eval! svc {:session nm :code "(throw (ex-info \"no\" {}))"})
+          (is (= ["app.core" :error] ((juxt :ns :outcome) (latest))))
+          (is (every? #(str/includes? (slurp path) %) ["loud\n" "=> :v\n" "app.core=> (throw" "! class clojure.lang.ExceptionInfo"])))
+        (testing "a loud eval does not outgrow the trace"
+          (evals/eval! svc {:session nm :code "(dotimes [_ 20000] (println \"0123456789\")) :end"})
+          (is (= 60000 (:chars (latest))))
+          (is (= ":end" (:text (peek (:parts (latest)))))))
+        (proto/shutdown! a)
+        (is (not (.exists path))))
+      (finally (proto/shutdown! a)))))
 
 (deftest ^:integration a-restart-leaves-no-orphan
   (let [state (temp-dir) dir (project)

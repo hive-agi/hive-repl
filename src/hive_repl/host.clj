@@ -9,7 +9,7 @@
   (:import (java.io File RandomAccessFile)
            (java.net InetSocketAddress Socket)
            (java.nio.channels FileLock OverlappingFileLockException)
-           (java.nio.file AtomicMoveNotSupportedException CopyOption Files StandardCopyOption)
+           (java.nio.file AtomicMoveNotSupportedException CopyOption FileVisitOption Files Path StandardCopyOption)
            (java.security MessageDigest)))
 
 (defn- sha256 [^String s]
@@ -120,6 +120,12 @@
       (when raf (.close raf)))
     nil))
 
+(defn- delete-tree!
+  "Delete D and what is in it, never what a link in it points to."
+  [^File d]
+  (with-open [paths (Files/walk (.toPath d) (make-array FileVisitOption 0))]
+    (run! (fn [^Path p] (Files/deleteIfExists p)) (reverse (iterator-seq (.iterator paths))))))
+
 (defn ledger
   "A FileLedger over DIR, holding also what crashed sibling hosts left there.
    When another live host owns DIR, one over a directory of this process, so
@@ -133,8 +139,7 @@
           (let [left (->FileLedger (str d) abandoned)]
             (ports/save-jvms! main (into (ports/load-jvms main) (ports/load-jvms left)))
             (ports/release! left)
-            (doseq [n ["jvms.edn" "owner.lock"]] (.delete (io/file d n)))
-            (.delete d))))
+            (delete-tree! d))))
       main)
     (let [own (str (io/file dir (str "pid-" (.pid (java.lang.ProcessHandle/current))
                                      "-" (subs (str (random-uuid)) 0 8))))]
