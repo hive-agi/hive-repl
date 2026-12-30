@@ -72,7 +72,10 @@
   (testing "a list that arrives as JSON text"
     (is (= {:aliases ["dev" "test"] :extras ["-J-Da=b" "-J-Dc=d"]}
            (verbs/request {:aliases "[\"dev\", \":test\"]" :jvm_opts "[\"-Da=b\",\"-Dc=d\"]"})))
-    (is (= ["[dev"] (:aliases (verbs/request {:aliases "[dev"}))) "broken JSON is taken as text")))
+    (is (= ["[dev"] (:aliases (verbs/request {:aliases "[dev"}))) "broken JSON is taken as text"))
+  (testing "the args an editor's spawn takes"
+    (is (= ["-J-Da=b" "-J-Xmx1g" "-J-Xms1g" "-Srepro"]
+           (:extras (verbs/request {:jvm_opts ["-Da=b"] :extra_args ["-J-Xmx1g" "-Xms1g" "-Srepro"]}))))))
 
 (deftest coordinators-do-not-share-a-session
   (testing "the bare role yields to the caller id"

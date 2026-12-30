@@ -34,6 +34,20 @@
       (is (= 'do (first (read-string form))))
       (is (str/includes? form "\"127.0.0.1\"")))))
 
+(deftest an-alias-heap-above-the-cap-is-lowered
+  (let [opts ["-Xmx6g" "-Xms2g" "-XX:SoftMaxHeapSize=4g"]
+        soft "-J-XX:SoftMaxHeapSize="]
+    (is (= ["-J-Xms1500m" (str soft "1500m")] (process/lowered-heap "1500m" opts [])))
+    (is (= [(str soft "2g")] (process/lowered-heap "2g" opts [])) "an equal -Xms may stay")
+    (is (= ["-J-Xms1g" (str soft "1g")] (process/lowered-heap "8g" opts ["-J-Xmx1g"])) "the caller's -Xmx is the cap")
+    (is (= [(str soft "1g")] (process/lowered-heap "1g" opts ["-J-Xms64m"])) "what the caller sets is kept")
+    (is (= [] (process/lowered-heap "8g" opts []) (process/lowered-heap "1g" ["-Xmx6g"] []))))
+  (testing "the options come from the selected aliases, the later map first"
+    (is (= ["-Xms2g"] (process/alias-opts ["dev"] {:aliases {:dev {:jvm-opts ["-Xms2g"]} :x {:jvm-opts ["-Xms9g"]}}} nil)))
+    (is (= ["-Xms1g"] (process/alias-opts ["dev"] {:aliases {:dev {:jvm-opts ["-Xms2g"]}}} {:aliases {:dev {:jvm-opts ["-Xms1g"]}}}))))
+  (let [argv (process/argv {:id "x" :heap "1g" :aliases ["dev"] :alias-opts ["-Xms2g"] :extras []} {})]
+    (is (some #{"-J-Xms1g"} argv))))
+
 (deftest the-ready-line
   (is (= {:port 1 :pid 2} (process/parse-ready "Downloading\nhive-repl-ready {:port 1, :pid 2}\nmore")))
   (is (nil? (process/parse-ready "hive-repl-ready {:port")))
