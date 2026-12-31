@@ -208,3 +208,13 @@ clojure -M:integration   # starts real JVMs, 256 MB each
 ```
 
 MIT license.
+
+<!-- addon-links:start -->
+## Connected addons
+
+These addons build on it:
+
+- [hive-repl-olympus](https://github.com/hive-agi/hive-repl-olympus): hive-repl lens for Olympus: an agent's REPL sessions, JVMs and recent evals when it is focused
+
+The [whole graph](https://github.com/hive-agi/.github/blob/main/skills/hive-addons/references/graph.md) shows how all hive addons connect.
+<!-- addon-links:end -->
