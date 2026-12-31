@@ -22,6 +22,12 @@ ling-1@proj │ ling-1 │ 1
 ling-2@proj │ ling-2 │ 1
 ```
 
+The same view in a live session, called from Claude Code. The first JVM was
+started by the pool. The second already ran and was attached by port, so the
+pool never stops it. The bars are heap use over time.
+
+![Output of `code repl status` in Claude Code: two ready JVMs, each with its directory, port, pid, load, vitals, eval counts, a small bar chart and a table of sessions and agents](art/repl-status.png)
+
 ## What is shared and what is not
 
 - **A JVM belongs to a key:** worktree, aliases, the content of the deps files
