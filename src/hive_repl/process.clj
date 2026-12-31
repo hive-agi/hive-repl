@@ -69,12 +69,43 @@
                      :aliases {server-alias
                                {:main-opts ["-e" (pr-str (server-form middleware host-pid idle-ms))]}}}))))
 
+(defn- size-bytes
+  "Bytes in a JVM size (`2g`, `512m`, `1000`), or nil."
+  [s]
+  (when-let [[_ n unit] (re-matches #"(\d+)([kmgtKMGT]?)" (str s))]
+    (* (bigint n) (case (str/lower-case unit) "" 1 "k" 1024 "m" 1048576 "g" 1073741824 "t" 1099511627776))))
+
+(defn- last-value
+  "What follows PREFIX in the last of OPTS that starts with it, or nil."
+  [prefix opts]
+  (some->> opts (filter #(str/starts-with? % prefix)) last (#(subs % (count prefix)))))
+
+(defn lowered-heap
+  "The -J options that lower an initial or soft heap set by ALIAS-OPTS to the
+   heap ceiling in force: the -Xmx in EXTRAS, else HEAP. The JVM refuses to
+   start with either above -Xmx. What EXTRAS set themselves is left as asked."
+  [heap alias-opts extras]
+  (let [xmx (or (last-value "-J-Xmx" extras) heap)
+        cap (size-bytes xmx)]
+    (vec (for [prefix ["-Xms" "-XX:SoftMaxHeapSize="]
+               :let   [size (size-bytes (last-value prefix alias-opts))]
+               :when  (and cap size (> size cap) (not (last-value (str "-J" prefix) extras)))]
+           (str "-J" prefix xmx)))))
+
+(defn alias-opts
+  "The :jvm-opts of ALIASES (names) in DEPS maps, in the order they apply; of
+   two maps that define an alias the later one counts."
+  [aliases & deps]
+  (let [defined (apply merge (map #(when (map? %) (:aliases %)) deps))]
+    (into [] (comp (mapcat #(:jvm-opts (get defined (keyword %)))) (filter string?)) aliases)))
+
 (defn argv
   "The command that starts the JVM of SPEC. The heap cap and EXTRAS follow the
-   aliases' own JVM options, so they win."
-  [{:keys [id heap aliases extras]} deps]
+   aliases' own JVM options (ALIAS-OPTS), so they win."
+  [{:keys [id heap aliases extras alias-opts]} deps]
   (-> ["clojure" (str "-J-Xmx" heap) "-J-Djdk.attach.allowAttachSelf=true"
        (str "-J-D" id-property "=" id)]
+      (into (lowered-heap heap alias-opts extras))
       (into extras)
       (into ["-Sdeps" (binding [*print-namespace-maps* false] (pr-str deps))
              (str "-M" (apply str (map #(str ":" %) (concat aliases [(subs (str server-alias) 1)]))))])))
@@ -118,17 +149,18 @@
           (r/err :repl/launch-timeout {:message (str "the JVM announced no nREPL in time\n" (log-tail log))}))
         (do (Thread/sleep 100) (recur)))))
 
-(defn- local-deps [dir]
-  (let [f (io/file dir "local.deps.edn")]
+(defn- deps-in [dir file-name]
+  (let [f (io/file dir file-name)]
     (when (.isFile f) (edn/read-string {:default (fn [_ v] v)} (slurp f)))))
 
 (defrecord ClojureLauncher [config log-dir]
   ports/ILauncher
-  (launch! [_ {:keys [id dir] :as spec}]
+  (launch! [_ {:keys [id dir aliases] :as spec}]
     (try
       (let [log  (io/file log-dir (str id ".log"))
             _    (io/make-parents log)
-            deps (sdeps (local-deps dir) config (.pid (ProcessHandle/current)))
+            deps (sdeps (deps-in dir "local.deps.edn") config (.pid (ProcessHandle/current)))
+            spec (assoc spec :alias-opts (alias-opts aliases (deps-in dir "deps.edn") deps))
             pb   (doto (ProcessBuilder. ^java.util.List (argv spec deps))
                    (.directory (io/file dir))
                    (.redirectErrorStream true)

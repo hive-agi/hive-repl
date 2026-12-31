@@ -40,10 +40,17 @@
         (try (json/read-str v) (catch Exception _plain-text nil)))
       v))
 
-(defn- jvm-extras [opts]
-  (->> (if (string? opts) (enumeration-seq (java.util.StringTokenizer. opts)) opts)
-       (map str)
-       (mapv #(if (str/starts-with? % "-J") % (str "-J" %)))))
+(defn- words [opts]
+  (map str (if (string? opts) (enumeration-seq (java.util.StringTokenizer. opts)) opts)))
+
+(defn- jvm-extras
+  "The clojure CLI options JVM-OPTS and EXTRA-ARGS ask for. A JVM option is
+   given its -J; extra args, the name an editor's spawn uses, may also hold
+   options of the CLI itself, which stay as they are."
+  [jvm-opts extra-args]
+  (into (mapv #(if (str/starts-with? % "-J") % (str "-J" %)) (words jvm-opts))
+        (map #(if (re-find #"^-(X|D|-add-|-enable-)" %) (str "-J" %) %))
+        (words extra-args)))
 
 (defn- speaker
   "Who a request speaks as. The bare role \"coordinator\" is shared by every
@@ -54,7 +61,7 @@
 (defn request
   "The service request PARAMS describe. Keys without a value are left out."
   [{:keys [session session_name name project_dir project-dir directory dir agent_id _caller_id
-           port code ns timeout_ms exclusive force aliases jvm_opts heap jvm ttl_ms traceparent]}]
+           port code ns timeout_ms exclusive force aliases jvm_opts extra_args heap jvm ttl_ms traceparent]}]
   (into {}
         (remove (comp nil? val))
         {:session    (or (text-of session) (text-of session_name))
@@ -70,7 +77,7 @@
          :exclusive? (when (true-of exclusive) true)
          :force?     (when (true-of force) true)
          :aliases    (jvms/alias-names (list-of aliases))
-         :extras     (jvm-extras (list-of jvm_opts))
+         :extras     (jvm-extras (list-of jvm_opts) (list-of extra_args))
          :heap       (text-of heap)
          :parent     (ctx/parse-traceparent traceparent)}))
 
@@ -267,7 +274,7 @@
 (def verbs
   "Verb -> {:run :doc :params}."
   {"spawn"      {:run spawn :doc "Your session on the warm JVM of directory; starts the JVM when none fits"
-                 :params [:directory :name :aliases :jvm_opts :heap]}
+                 :params [:directory :name :aliases :jvm_opts :extra_args :heap]}
    "attach"     {:run attach :doc "Your session on an nREPL already listening on port; that JVM is never stopped by us"
                  :params [:port :directory :name]}
    "eval"       {:run evaluate :doc "Evaluate code in session, or in your session of directory; exclusive=true runs alone (reloads, tests)"
@@ -340,6 +347,7 @@
      "aliases"    {:type "array" :items {:type "string"}
                    :description "[repl spawn] deps.edn aliases; default: dev, test and nrepl where declared; [\"none\"] for none"}
      "jvm_opts"   {:type "array" :items {:type "string"} :description "[repl spawn] extra JVM options"}
+     "extra_args" {:type "array" :items {:type "string"} :description "[repl spawn] extra clojure CLI args (-J-Xmx1g, -Srepro); a bare -X or -D option is given its -J"}
      "heap"       (s "string" "[spawn] heap cap, e.g. 1g")
      "timeout_ms" (s "integer" "[eval] interrupt after this long")
      "exclusive"  (s "boolean" "[eval] run while no other agent's eval does")
