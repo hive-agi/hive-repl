@@ -1,5 +1,14 @@
 # hive-repl
 
+<!-- hive-badges -->
+
+[![Clojars Project](https://img.shields.io/clojars/v/io.github.hive-agi/hive-repl.svg)](https://clojars.org/io.github.hive-agi/hive-repl)
+[![cljdoc](https://cljdoc.org/badge/io.github.hive-agi/hive-repl)](https://cljdoc.org/d/io.github.hive-agi/hive-repl/CURRENT)
+[![release](https://github.com/hive-agi/hive-repl/actions/workflows/release.yml/badge.svg)](https://github.com/hive-agi/hive-repl/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
+
+<!-- /hive-badges -->
+
 ![hive-repl: a honeycomb ribbon folded into an infinity sign, with ( ) in the left loop and user=> in the right one](art/splash-lattice.png)
 
 Warm Clojure REPLs for agents, with no editor. One JVM per worktree is kept
